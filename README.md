@@ -28,7 +28,7 @@ For each channel: **hover over the channel → ⚙️ Edit Channel → Permissio
 - ✅ **Add Reactions**
 
 Save. Members discuss a post by hovering over it and clicking **Create Thread**. You (the owner) can still post normally.
-Do the same for #trade so only you post trades and members discuss each one in its own thread.
+Do the same for #trade and #invest so only you post there. The bot doesn't open threads under trade cards; members can still start one on a card if the channel lets them.
 
 ### 2. Create a webhook in each channel
 1. Hover over **#earnings → ⚙️ Edit Channel → Integrations → Webhooks → New Webhook**.
@@ -128,11 +128,11 @@ You post trades from Discord, on your phone or desktop, with slash commands. The
 | `/buy ticker style [price]` | "Bought NVDA · Swing" in #trade. With style **Long-term hold**, it posts "New long-term hold" in #invest instead. Leave the price blank to use the live price. |
 | `/short ticker style [price]` | "Shorted TSLA · Swing" in #trade. Closing it posts "Covered", and a falling price counts as a gain. |
 | `/option ticker type strike expiry price style` | "Bought TSLA $250 call · Day trade", with the expiry, the contract price and the stock's live price. |
-| `/trim position [price]` | "Trimmed NVDA" in the trade's thread only, with no ping. The position stays open. |
-| `/close position [price]` | "Sold NVDA ▲ +10.4%" in the channel with a ping, and in the thread. |
+| `/trim position [price]` | "Trimmed NVDA" as a reply to the trade's card, with no ping. The position stays open. |
+| `/close position [price]` | "Sold NVDA ▲ +10.4%" as a reply to the trade's card, with a ping. |
 | `/positions` | Your open positions with live moves. Only you can see the reply. |
 
-`position` is a pick-list of your open trades, labeled with the day each was opened. The commands only appear for you, and the bot refuses anyone else. Each trade gets its own discussion thread. Cards don't show trade numbers.
+`position` is a pick-list of your open trades, labeled with the day each was opened. The commands only appear for you, and the bot refuses anyone else. Cards don't show trade numbers, and the bot doesn't open threads: trims and closes reply to the original card instead.
 The bot runs on **Cloudflare Workers' free plan**, because GitHub can't receive Discord commands in real time. Open positions are stored in Cloudflare, never in this repo. Merging changes under `trade_bot/` redeploys it automatically.
 
 ### One-time setup (about 20 minutes)

@@ -1,7 +1,8 @@
 // Fiscal bot: Discord slash commands on Cloudflare Workers (free plan).
 //  - Trade alerts (owner only): post trades to #trade and long-term holds to #invest. Open
 //    positions live in Workers KV (binding TRADES), never in the GitHub repo. Cards show no trade
-//    numbers (the owner's call); each position keeps an internal id for storage.
+//    numbers and no threads (the owner's calls); each position keeps an internal id for storage, and
+//    trims and closes reply to the original card.
 //  - Fiscal AI (everyone): /ask-fiscal and /bull-bear, in ai.js, and /analysis, in analysis.js
 //    (the owner's /collar for the SPX analysis lives there too).
 //  - Alerts (everyone): /alert price and /alert earnings, in alerts.js, checked by a cron trigger.
@@ -158,13 +159,7 @@ async function openPosition(env, p) {
     withPing(roleId, openEmbed(pos, underlying)));
   pos.channelId = channelId;
   pos.messageId = message.id;
-  try {
-    const thread = await discord(env, "POST", `/channels/${channelId}/messages/${message.id}/threads`,
-      { name: threadName(pos), auto_archive_duration: 10080 });
-    pos.threadId = thread.id;
-  } catch (err) {
-    pos.threadId = null; // the alert is still posted; discussion just won't have its own thread
-  }
+  // No thread (the owner's call): trims and the close are posted in the channel as replies to this card.
   await env.TRADES.put(`pos:${pos.id}`, JSON.stringify(pos));
   return `Posted: ${openTitle(pos)} at ${usd(entry)} in <#${channelId}>.`;
 }
@@ -181,8 +176,8 @@ async function trimPosition(env, id, price) {
     footer: { text: `Still open · ${NOT_ADVICE}` },
     timestamp: new Date().toISOString(),
   };
-  await discord(env, "POST", `/channels/${pos.threadId || pos.channelId}/messages`,
-    { embeds: [embed], allowed_mentions: { parse: [] } });
+  await discord(env, "POST", `/channels/${pos.channelId}/messages`,
+    { embeds: [embed], allowed_mentions: { parse: [] }, ...replyTo(pos) });
   pos.trims.push({ price: exit, at: new Date().toISOString() });
   await env.TRADES.put(`pos:${pos.id}`, JSON.stringify(pos));
   return `Posted: ${embed.title} at ${usd(exit)} (${signed(pct)}). The position stays open.`;
@@ -207,11 +202,7 @@ async function closePosition(env, id, price) {
     timestamp: new Date().toISOString(),
   };
   const roleId = pos.book === "hold" ? env.INVEST_ROLE_ID : env.TRADE_ROLE_ID;
-  await discord(env, "POST", `/channels/${pos.channelId}/messages`, withPing(roleId, embed));
-  if (pos.threadId) {
-    await discord(env, "POST", `/channels/${pos.threadId}/messages`,
-      { embeds: [embed], allowed_mentions: { parse: [] } }).catch(() => null);
-  }
+  await discord(env, "POST", `/channels/${pos.channelId}/messages`, { ...withPing(roleId, embed), ...replyTo(pos) });
   await env.TRADES.put(`closed:${pos.id}`, JSON.stringify({ ...pos, exit, pct, closedAt: new Date().toISOString() }));
   await env.TRADES.delete(`pos:${pos.id}`);
   return `Posted: ${closeTitle(pos)} at ${usd(exit)} (${signed(pct)}).`;
@@ -310,11 +301,10 @@ function openEmbed(pos, underlying) {
   };
 }
 
-function threadName(pos) {
-  const what = pos.kind === "option"
-    ? `${pos.ticker} $${trimNum(pos.option.strike)}${pos.option.type === "call" ? "C" : "P"}`
-    : `${pos.ticker} ${pos.book === "hold" ? "hold" : pos.side}`;
-  return `${what} · ${shortDay(pos.openedAt)}`;
+// Trims and closes reply to the original card, so they're linked to the trade without a thread.
+// (Positions opened before this change may still have a thread; it's left alone.)
+function replyTo(pos) {
+  return pos.messageId ? { message_reference: { message_id: pos.messageId, fail_if_not_exists: false } } : {};
 }
 
 // Trades are told apart by the day they were opened ("Nov 24"); the internal id stays in storage only.

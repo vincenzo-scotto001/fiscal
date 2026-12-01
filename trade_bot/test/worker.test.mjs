@@ -169,7 +169,7 @@ test("only the owner can post", async () => {
   assert.equal(posts().length, 0);
 });
 
-test("buy with live price posts to #trade, pings, opens a thread, saves the position", async () => {
+test("buy with live price posts to #trade, pings, saves the position, and opens no thread", async () => {
   const { data } = await send(command("buy", { ticker: "$nvda", style: "swing" }));
   assert.equal(data.type, 4, "quick commands answer directly, with no 'thinking...' step");
   assert.equal(data.data.flags, 64);
@@ -183,15 +183,16 @@ test("buy with live price posts to #trade, pings, opens a thread, saves the posi
   assert.equal(e.title, "Bought NVDA · Swing");
   assert.equal(e.description, "Bought at **$190.12**");
   assert.equal(e.footer.text, "Not financial advice", "no trade numbers on cards");
-  assert.ok(calls.some((c) => c.url.endsWith("/messages/msg-1/threads") && c.body.name === `NVDA long · ${day()}`));
+  assert.ok(!calls.some((c) => c.url.endsWith("/threads")), "no thread under trade cards");
   const saved = JSON.parse(env.TRADES.m.get("pos:T1"));
   assert.equal(saved.entry, 190.12);
-  assert.equal(saved.threadId, "thread-1");
+  assert.equal(saved.messageId, "msg-1");
   assert.match(lastReply(), /^Posted: Bought NVDA · Swing at \$190\.12/);
 });
 
 test("long-term hold goes to #invest with its own role", async () => {
   await send(command("buy", { ticker: "AAPL", style: "long", price: 228.5 }));
+  assert.ok(!calls.some((c) => c.url.endsWith("/threads")), "no thread in #invest either");
   const [p] = posts();
   assert.ok(p.url.includes("/channels/invest-ch/"));
   assert.equal(p.body.content, "<@&invest-role>");
@@ -215,8 +216,10 @@ test("option open and close show the contract, its price and the stock price", a
   assert.equal(e.title, "Sold TSLA $250 call ▲ +50.0%");
   assert.equal(e.description, "Expires Fri, Dec 4\nBought $3.10 → Sold **$4.65** · TSLA at $249.90");
   assert.equal(posts()[1].body.content, "<@&trade-role>");
-  assert.ok(posts()[2].url.includes("/channels/thread-1/"), "close is also posted in the thread");
-  assert.equal(posts()[2].body.content, undefined, "no ping inside the thread");
+  assert.ok(posts()[1].url.includes("/channels/trade-ch/"));
+  assert.deepEqual(posts()[1].body.message_reference, { message_id: "msg-1", fail_if_not_exists: false },
+    "the close replies to the original card");
+  assert.equal(posts().length, 2, "posted once, with no thread copy");
   assert.ok(!env.TRADES.m.has("pos:T1") && env.TRADES.m.has("closed:T1"));
 });
 
@@ -247,12 +250,14 @@ test("losing close is red with a minus sign", async () => {
   assert.equal(e.color, 0xef4444);
 });
 
-test("trim posts only in the thread, with no ping, and keeps the position open", async () => {
+test("trim replies to the card in the channel, with no ping, and keeps the position open", async () => {
   await send(command("buy", { ticker: "NVDA", style: "swing", price: 182.4 }));
   await send(command("trim", { position: "T1", price: 195.1 }));
   const t = posts()[1];
-  assert.ok(t.url.includes("/channels/thread-1/"));
+  assert.ok(t.url.includes("/channels/trade-ch/"));
+  assert.deepEqual(t.body.message_reference, { message_id: "msg-1", fail_if_not_exists: false });
   assert.equal(t.body.content, undefined);
+  assert.deepEqual(t.body.allowed_mentions, { parse: [] });
   assert.equal(t.body.embeds[0].title, "Trimmed NVDA");
   assert.match(t.body.embeds[0].description, /Trimmed at \*\*\$195\.10\*\* · \+7\.0% from \$182\.40/);
   checkEmbed(t.body.embeds[0]);
