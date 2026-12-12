@@ -101,6 +101,7 @@ def fake_coingecko(path, **params):
 feeds.fetch = fake_fetch
 feeds.coingecko = fake_coingecko
 feeds.fear_greed = lambda: "62 · Greed"
+feeds.time.sleep = lambda *_: None  # the 1-second gap between real Discord posts isn't needed here
 fb.DRY_RUN = True
 SOURCES = feeds.load_sources()
 
@@ -142,9 +143,7 @@ assert not any("OLD" in (p.get("content") or "") for p in ps), "old videos must 
 assert not any("undated" in json.dumps(p) for p in ps), "undated items from new sources must not post"
 yt = [p for p in ps if p.get("content")]
 assert yt and yt[0]["content"].splitlines()[1].startswith("https://www.youtube.com/watch?v="), yt[0]
-emb = [p for p in ps if p.get("embeds")]
 print("sample video post:\n" + yt[0]["content"])
-print("sample article post:", json.dumps(emb[0]["embeds"][0], ensure_ascii=False)[:400])
 assert any("waiting for the next run" in line for line in out.splitlines())
 
 # second run: the waiting items go out, nothing repeats
@@ -153,6 +152,33 @@ _, out2, ps2 = capture(feeds.run_feeds, SOURCES, state, warnings)
 contents2 = {p.get("content") for p in ps2}
 assert not (contents2 & {p.get("content") for p in ps if p.get("content")}), "no repeats"
 print("feeds run 2:", len(ps2), "posts (backlog), seen keys", len(first_keys), "->", len(state["seen"]))
+
+# a source listed under two channels posts in both (Humphrey Yang: #videos and #education)
+all_posts = ps + ps2
+for _ in range(20):
+    _, _, more = capture(feeds.run_feeds, SOURCES, state, warnings)
+    if not more:
+        break
+    all_posts += more
+emb = [p for p in all_posts if p.get("embeds")]
+print("sample article post:", json.dumps(emb[0]["embeds"][0], ensure_ascii=False)[:400])
+for p in all_posts:
+    validate(p)
+humphrey = [p["username"] for p in all_posts if "watch?v=AgBgV0" in (p.get("content") or "")]
+assert sorted(humphrey) == ["Fiscal Education", "Fiscal Videos"], humphrey
+_, _, again = capture(feeds.run_feeds, SOURCES, state, warnings)
+assert not again, "nothing repeats once every channel has caught up"
+
+# items remembered before keys carried the channel name are not posted again
+legacy_src = {"videos": {"webhook": "DISCORD_WEBHOOK_VIDEOS", "username": "Fiscal Videos",
+                         "sources": [{"name": "Legacy", "youtube": "UCaaaaaaaaaaaaaaaaaaLEGC"}]}}
+legacy_url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCaaaaaaaaaaaaaaaaaaLEGC"
+legacy_state = {"seen": {f"{legacy_url}|yt:video:LEGCV5": dt.date.today().isoformat()},
+                "known_sources": [legacy_url], "youtube_ids": {}, "daily": {}}
+_, _, lp = capture(feeds.run_feeds, legacy_src, legacy_state, [])
+links = " ".join(p.get("content") or "" for p in lp)
+assert "LEGCV5" not in links and "LEGCV4" in links, links
+print("same source in two channels: posts in both; old memory still respected")
 
 # --- digests
 _, out, ps = capture(feeds.run_digests, SOURCES, state, warnings)
