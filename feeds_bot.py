@@ -197,8 +197,11 @@ def read_source(src: dict, state: dict) -> tuple[str, str, list[dict], int]:
     return url, kind, items, shorts
 
 
-def gather(cfg: dict, state: dict, digest: bool, warnings: list[str]) -> list[dict]:
+def gather(name: str, cfg: dict, state: dict, digest: bool, warnings: list[str]) -> list[dict]:
+    """New items from one channel's sources. Keys carry the channel name, so a source listed
+    under two channels posts in both."""
     items = []
+    known = state["known_sources"]
     for src in cfg.get("sources") or []:
         if bool(src.get("digest")) != digest:
             continue
@@ -207,11 +210,14 @@ def gather(cfg: dict, state: dict, digest: bool, warnings: list[str]) -> list[di
         except Exception as exc:
             warnings.append(f"{src.get('name', '?')}: {exc}")
             continue
-        first_time = url not in state["known_sources"]
+        # A bare URL in known_sources was saved before keys carried the channel name.
+        first_time = f"{name}|{url}" not in known and url not in known
+        if first_time:
+            known.append(f"{name}|{url}")
         for it in got:
             it["first_time"] = first_time
-        if first_time:
-            state["known_sources"].append(url)
+            it["old_key"] = it["key"]  # how it was remembered before keys carried the channel name
+            it["key"] = f"{name}|{it['key']}"
         items.extend(got)
     return items
 
@@ -221,7 +227,7 @@ def fresh(items: list[dict], state: dict, max_age_hours: float) -> list[dict]:
     today = dt.date.today().isoformat()
     out = []
     for it in items:
-        if it["key"] in state["seen"]:
+        if it["key"] in state["seen"] or it.get("old_key") in state["seen"]:  # old keys age out after 30 days
             continue
         if it["published"] is None:
             if it["first_time"]:  # undated item from a brand-new source: remember it, don't post
@@ -269,7 +275,7 @@ def run_feeds(sources: dict, state: dict, warnings: list[str]) -> None:
         if not webhook_ready(cfg):
             print(f"{name}: {cfg['webhook']} not set, skipped")
             continue
-        new = fresh(gather(cfg, state, False, warnings), state, MAX_AGE_HOURS)
+        new = fresh(gather(name, cfg, state, False, warnings), state, MAX_AGE_HOURS)
         oldest_first = lambda it: it["published"] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)  # noqa: E731
         queues: dict[str, list[dict]] = {}
         for it in sorted(new, key=oldest_first):
@@ -301,7 +307,7 @@ def run_digests(sources: dict, state: dict, warnings: list[str]) -> bool:
         if not webhook_ready(cfg):
             print(f"{name}: {cfg['webhook']} not set, digest skipped")
             continue
-        items = fresh(gather(cfg, state, True, warnings), state, 24)
+        items = fresh(gather(name, cfg, state, True, warnings), state, 24)
         by_source: dict[str, list[dict]] = {}
         seen_titles = set()
         for it in sorted(items, key=lambda i: i["published"] or dt.datetime.min.replace(tzinfo=dt.timezone.utc),
