@@ -80,6 +80,26 @@ export function trimNum(x) {
   return Number.isInteger(x) ? String(x) : String(Number(x.toFixed(2)));
 }
 
+// Trade styles, and how a position is named on cards: "NVDA" or "NVDA $250 call".
+export const STYLES = { day: "Day trade", swing: "Swing", medium: "Medium-term", long: "Long-term hold" };
+
+export function contractName(pos) {
+  return pos.kind === "option" ? `${pos.ticker} $${trimNum(pos.option.strike)} ${pos.option.type}` : pos.ticker;
+}
+
+// "Dec 8" for a YYYY-MM-DD day.
+export function monthDay(day) {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+// The weekday ("Fri") and minutes since midnight in New York.
+export function etClock(now) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now).map((p) => [p.type, p.value]));
+  return { weekday: parts.weekday, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
+}
+
 export function cleanTicker(raw) {
   const t = String(raw || "").trim().replace(/^\$/, "").toUpperCase();
   if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(t)) throw new UserError(`"${raw}" doesn't look like a ticker.`);
@@ -105,6 +125,8 @@ export function json(data) {
   return new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } });
 }
 
-export function reply(content) {
-  return json({ type: 4, data: { content, flags: EPHEMERAL, allowed_mentions: { parse: [] } } });
+// A private reply: text, or { content, embeds } (the owner's /scorecard preview).
+export function reply(message) {
+  const data = typeof message === "string" ? { content: message } : message;
+  return json({ type: 4, data: { ...data, flags: EPHEMERAL, allowed_mentions: { parse: [] } } });
 }
