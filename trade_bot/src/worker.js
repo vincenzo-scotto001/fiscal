@@ -6,21 +6,23 @@
 //  - Fiscal AI (everyone): /ask-fiscal and /bull-bear, in ai.js, and /analysis, in analysis.js
 //    (the owner's /collar for the SPX analysis lives there too).
 //  - Alerts (everyone): /alert price and /alert earnings, in alerts.js, checked by a cron trigger.
+//  - Scorecard (owner only): /scorecard, in scorecard.js. The Friday post stays off until the owner
+//    turns it on, and skips weeks with too few closed trades.
 //
 // Trade card rule: show what was bought or sold, the price in, the price out and the result in %.
 // Never show position size, share count or contract count.
 
 import {
-  API, UserError, NOT_ADVICE, EPHEMERAL, discord, timedFetch, log, usd, signed, trimNum, cleanTicker,
-  fmtDate, optionsOf, json, reply,
+  API, UserError, NOT_ADVICE, EPHEMERAL, STYLES, discord, timedFetch, log, usd, signed, cleanTicker,
+  fmtDate, optionsOf, json, reply, contractName,
 } from "./shared.js";
 import { AI_COMMANDS, handleAiCommand } from "./ai.js";
 import { requestAnalysis, setCollar } from "./analysis.js";
 import { handleAlert, alertChoices, runAlerts } from "./alerts.js";
+import { handleScorecard, runScorecard, closedRecord } from "./scorecard.js";
 
-export { usd, cleanTicker, fmtDate };
+export { usd, cleanTicker, fmtDate, contractName };
 
-const STYLES = { day: "Day trade", swing: "Swing", medium: "Medium-term", long: "Long-term hold" };
 const COLORS = { long: 0x22c55e, short: 0xf97316, hold: 0x3b82f6, win: 0x22c55e, loss: 0xef4444, note: 0x64748b };
 const REPLY_BUDGET_MS = 2200;   // answer directly if the work is done within this (Discord allows 3 s)
 
@@ -88,10 +90,14 @@ export default {
     return json({ type: 5, data: { flags: EPHEMERAL } });
   },
 
-  // Cloudflare's cron trigger (every 5 minutes; see scripts/prepare-deploy.mjs) checks the alerts.
+  // Cloudflare's cron trigger (every 5 minutes; see scripts/prepare-deploy.mjs) checks the alerts
+  // and, on Fridays after the close, the scorecard (off until the owner turns it on).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runAlerts(env, new Date(event.scheduledTime || Date.now()))
+    const now = new Date(event.scheduledTime || Date.now());
+    ctx.waitUntil(runAlerts(env, now)
       .catch((err) => log("alerts run failed", { error: String(err.message || err) })));
+    ctx.waitUntil(runScorecard(env, now)
+      .catch((err) => log("scorecard run failed", { error: String(err.message || err) })));
   },
 };
 
@@ -126,6 +132,8 @@ export async function handleCommand(interaction, env) {
       return listPositions(env);
     case "collar":
       return setCollar(env, o, parseExpiry);
+    case "scorecard":
+      return handleScorecard(interaction, env);
     default:
       throw new UserError("Unknown command.");
   }
@@ -203,7 +211,8 @@ async function closePosition(env, id, price) {
   };
   const roleId = pos.book === "hold" ? env.INVEST_ROLE_ID : env.TRADE_ROLE_ID;
   await discord(env, "POST", `/channels/${pos.channelId}/messages`, { ...withPing(roleId, embed), ...replyTo(pos) });
-  await env.TRADES.put(`closed:${pos.id}`, JSON.stringify({ ...pos, exit, pct, closedAt: new Date().toISOString() }));
+  const closed = { ...pos, exit, pct, closedAt: new Date().toISOString() };
+  await env.TRADES.put(`closed:${pos.id}`, JSON.stringify(closed), { metadata: closedRecord(closed) }); // for /scorecard
   await env.TRADES.delete(`pos:${pos.id}`);
   return `Posted: ${closeTitle(pos)} at ${usd(exit)} (${signed(pct)}).`;
 }
@@ -271,10 +280,6 @@ async function exitPriceFor(env, pos, price) {
 }
 
 // ------------------------------------------------------------------ card text
-
-export function contractName(pos) {
-  return pos.kind === "option" ? `${pos.ticker} $${trimNum(pos.option.strike)} ${pos.option.type}` : pos.ticker;
-}
 
 export function openTitle(pos) {
   if (pos.book === "hold") return `New long-term hold: ${pos.ticker}`;
@@ -383,13 +388,14 @@ async function quote(env, ticker) {
   return data.c;
 }
 
-async function editReply(env, interaction, content) {
+async function editReply(env, interaction, message) {
+  const data = typeof message === "string" ? { content: message.slice(0, 2000) } : message;
   const appId = interaction.application_id || env.DISCORD_APP_ID;
   try {
     const r = await timedFetch(env, `${API}/webhooks/${appId}/${interaction.token}/messages/@original`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: String(content).slice(0, 2000), allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ ...data, allowed_mentions: { parse: [] } }),
     });
     log("edited reply", { status: r.status, ...(r.ok ? {} : { body: (await r.text()).slice(0, 200) }) });
   } catch (err) {

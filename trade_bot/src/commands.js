@@ -1,5 +1,6 @@
 // Slash command definitions. scripts/register-commands.mjs sends these to Discord on deploy.
-// Option types: 3 = text, 10 = number. The trade commands have default_member_permissions "0",
+// Option types: 1 = subcommand, 3 = text, 4 = whole number, 5 = true/false, 10 = number.
+// The trade commands and /scorecard have default_member_permissions "0",
 // which hides them from everyone except server admins (the worker also checks it's the owner).
 // The Fiscal AI commands, /analysis and /alert at the end are for every member; /collar is the owner's.
 
@@ -61,7 +62,7 @@ export const COMMANDS = [
   },
   {
     name: "trim",
-    description: "Post a partial sale in the position's thread (no ping)",
+    description: "Post a partial sale as a reply to the trade card (no ping)",
     default_member_permissions: "0",
     options: [position, exitPrice],
   },
@@ -75,6 +76,28 @@ export const COMMANDS = [
     name: "positions",
     description: "Show your open positions (only you can see the reply)",
     default_member_permissions: "0",
+  },
+  {
+    name: "scorecard",
+    description: "Recap of your closed trades in % (preview it privately, post it, or set the Friday post)",
+    default_member_permissions: "0",
+    options: [
+      { type: 1, name: "preview", description: "See the next scorecard (only you can see it)" },
+      { type: 1, name: "post", description: "Post the scorecard in #trade now" },
+      {
+        type: 1, name: "settings", description: "Turn the Friday post on or off, and set how many closed trades it needs",
+        options: [
+          {
+            type: 3, name: "weekly", description: "Post every Friday after the close (off until you turn it on)", required: false,
+            choices: [{ name: "On", value: "on" }, { name: "Off", value: "off" }],
+          },
+          {
+            type: 4, name: "min_trades", description: "Closed trades needed before it posts (default 3)",
+            required: false, min_value: 1, max_value: 20,
+          },
+        ],
+      },
+    ],
   },
   {
     name: "ask-fiscal",

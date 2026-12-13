@@ -131,8 +131,13 @@ You post trades from Discord, on your phone or desktop, with slash commands. The
 | `/trim position [price]` | "Trimmed NVDA" as a reply to the trade's card, with no ping. The position stays open. |
 | `/close position [price]` | "Sold NVDA ▲ +10.4%" as a reply to the trade's card, with a ping. |
 | `/positions` | Your open positions with live moves. Only you can see the reply. |
+| `/scorecard preview` | The next scorecard (see below). Only you can see it. |
+| `/scorecard post` | Posts the scorecard in #trade now, with no ping. |
+| `/scorecard settings [weekly] [min_trades]` | Turns the Friday scorecard on or off, and sets how many closed trades it needs (default 3). Alone, it shows the current settings. |
 
 `position` is a pick-list of your open trades, labeled with the day each was opened. The commands only appear for you, and the bot refuses anyone else. Cards don't show trade numbers, and the bot doesn't open threads: trims and closes reply to the original card instead.
+
+**Scorecard.** A recap of your closed trades in #trade and #invest, in % only like the cards: how many closed, wins and losses, win rate, average win and loss, best and worst, and a line per trade. Each trade counts equally. The Friday post is **off until you turn it on** with `/scorecard settings weekly:On`. Once it's on, it posts on Fridays after the close (from 4:30 PM ET), but only if at least `min_trades` trades closed since the last scorecard. In a quiet week nothing posts and those trades roll into the next scorecard, looking back at most 4 weeks. Use `/scorecard preview` any time to see what it would post.
 The bot runs on **Cloudflare Workers' free plan**, because GitHub can't receive Discord commands in real time. Open positions are stored in Cloudflare, never in this repo. Merging changes under `trade_bot/` redeploys it automatically.
 
 ### One-time setup (about 20 minutes)

@@ -1,7 +1,7 @@
 name: Deploy trade bot
 
-# Deploys the Fiscal bot (trade_bot/): /buy, /short, /option, /trim, /close and /positions for
-# trades, plus /ask-fiscal and /bull-bear for everyone, to Cloudflare Workers, and registers the
+# Deploys the Fiscal bot (trade_bot/): /buy, /short, /option, /trim, /close, /positions and
+# /scorecard for trades, plus /ask-fiscal and /bull-bear for everyone, to Cloudflare Workers, and registers the
 # commands with Discord. Runs when trade_bot/ changes on
 # main, or from Actions > Deploy trade bot > Run workflow. Until every setting in
 # README > Trade alerts is filled in, it runs the tests and skips the deploy.

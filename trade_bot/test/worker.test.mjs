@@ -15,13 +15,21 @@ const publicKeyHex = Buffer.from(await crypto.subtle.exportKey("raw", keys.publi
 
 function memoryKV() {
   const m = new Map();
+  const meta = new Map(); // KV list metadata, like Cloudflare's
   return {
     m,
+    meta,
     async get(k) { return m.has(k) ? m.get(k) : null; },
-    async put(k, v) { m.set(k, String(v)); },
-    async delete(k) { m.delete(k); },
+    async put(k, v, opts = {}) {
+      m.set(k, String(v));
+      if (opts.metadata) meta.set(k, JSON.parse(JSON.stringify(opts.metadata)));
+      else meta.delete(k);
+    },
+    async delete(k) { m.delete(k); meta.delete(k); },
     async list({ prefix = "" } = {}) {
-      return { keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
+      const keys = [...m.keys()].filter((k) => k.startsWith(prefix))
+        .map((name) => (meta.has(name) ? { name, metadata: meta.get(name) } : { name }));
+      return { keys, list_complete: true };
     },
   };
 }
@@ -815,4 +823,117 @@ test("earnings alerts: a reminder the trading day before, then the results, each
   await cron(newYork(plusDays(tue, 2), 16, 50));
   assert.equal(dms().length, 2, "results only once");
   assert.equal(alertState().items.length, 1, "earnings alerts stay for next quarter");
+});
+
+// ------------------------------------------------------------------ /scorecard
+
+const scorecardCmd = (sub, options = {}, user = OWNER) => ({
+  type: 2, token: "tok", application_id: "app1", member: { user: { id: user } },
+  data: { name: "scorecard", options: [{ type: 1, name: sub, options: Object.entries(options).map(([name, value]) => ({ name, value })) }] },
+});
+const scorecards = () => posts().filter((c) => c.body.embeds?.[0]?.title?.startsWith("📊"));
+const monthDayUTC = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+async function openClose(ticker, entry, exit, style = "swing") {
+  await send(command("buy", { ticker, style, price: entry }));
+  const id = [...env.TRADES.m.keys()].find((k) => k.startsWith("pos:"))?.slice(4);
+  await send(command("close", { position: id, price: exit }));
+}
+
+test("/scorecard: the Friday post is off by default; the owner's preview is private and in % only", async () => {
+  const expiry = upcoming(5);
+  await openClose("NVDA", 100, 110);
+  await send(command("short", { ticker: "TSLA", style: "day", price: 200 }));
+  await send(command("close", { position: "T2", price: 210 }));
+  await send(command("option", { ticker: "AMD", type: "call", strike: 250, expiry, price: 2, style: "swing" }));
+  await send(command("close", { position: "T3", price: 3 }));
+  assert.deepEqual(Object.keys(env.TRADES.meta.get("closed:T3")).sort(),
+    ["book", "closedAt", "id", "kind", "openedAt", "option", "pct", "side", "style", "ticker"], "no size of any kind is stored");
+  const before = posts().length;
+
+  const { data } = await send(scorecardCmd("preview"));
+  assert.equal(data.type, 4);
+  assert.equal(data.data.flags, 64, "only the owner sees the preview");
+  assert.match(data.data.content, /^\*\*Preview: only you can see this\.\*\*\nFriday scorecard: \*\*off\*\*\. Members see nothing until you turn it on/);
+  assert.match(data.data.content, /Right now it would post\.$/);
+  const e = data.data.embeds[0];
+  assert.equal(e.title, `📊 Trade scorecard · ${day()}`);
+  assert.equal(e.description, [
+    "**3 closed trades** · 2 won · 1 lost",
+    "Win rate **67%**",
+    "Average win **+30.0%** · average loss **−5.0%**",
+    `Best: AMD $250 call ${monthDayUTC(expiry)} **+50.0%** · Worst: TSLA (short) **−5.0%**`,
+  ].join("\n"));
+  assert.equal(e.fields[0].value, [
+    "• NVDA · Swing · **+10.0%**", "• TSLA (short) · Day trade · **−5.0%**", `• AMD $250 call ${monthDayUTC(expiry)} · Swing · **+50.0%**`,
+  ].join("\n"));
+  assert.match(e.footer.text, /^Each trade counts equally · Past results don't guarantee future results · Not financial advice$/);
+  checkEmbed(e);
+  assert.equal(posts().length, before, "a preview posts nothing");
+
+  await cron(newYork(upcoming(5), 16, 35));
+  assert.equal(scorecards().length, 0, "off until the owner turns it on");
+  const member = await send(scorecardCmd("preview", {}, "999"));
+  assert.match(member.data.data.content, /Only the server owner/);
+});
+
+test("/scorecard: once on, Friday posts only with enough closed trades, and quiet weeks roll over", async () => {
+  let { data } = await send(scorecardCmd("settings", { weekly: "on" }));
+  assert.match(data.data.content, /^Friday scorecard: \*\*on\*\* \(posts after the close, needs \*\*3\*\* closed trades since the last scorecard; quiet weeks roll over\)\.$/);
+  await openClose("NVDA", 100, 110);
+  await openClose("MSFT", 400, 380);
+  const fri = upcoming(5);
+  await cron(newYork(plusDays(fri, -1), 16, 35)); // Thursday
+  await cron(newYork(fri, 16, 0));                // Friday before 4:30 PM
+  await cron(newYork(fri, 16, 35));               // 2 of 3: skipped
+  await cron(newYork(fri, 16, 50));
+  assert.equal(scorecards().length, 0, "a quiet week posts nothing");
+  ({ data } = await send(scorecardCmd("preview")));
+  assert.match(data.data.content, /Right now it would skip \(2 of 3\) and roll these into next week\.$/);
+
+  await openClose("AAPL", 200, 210);
+  await cron(newYork(plusDays(fri, 7), 16, 35));
+  assert.equal(scorecards().length, 1);
+  const card = scorecards()[0];
+  assert.ok(card.url.endsWith("/channels/trade-ch/messages"));
+  assert.equal(card.body.content, undefined, "no ping");
+  assert.deepEqual(card.body.allowed_mentions, { parse: [] });
+  assert.match(card.body.embeds[0].description, /^\*\*3 closed trades\*\* · 2 won · 1 lost\nWin rate \*\*67%\*\*/, "last week's trades rolled over");
+  checkEmbed(card.body.embeds[0]);
+  await cron(newYork(plusDays(fri, 7), 16, 45));
+  await cron(newYork(plusDays(fri, 14), 16, 35));
+  assert.equal(scorecards().length, 1, "once per Friday, and nothing new since the last one");
+});
+
+test("/scorecard: looks back 4 weeks at most; manual post resets the count; settings", async () => {
+  let { data } = await send(scorecardCmd("settings", { weekly: "on", min_trades: 1 }));
+  assert.match(data.data.content, /needs \*\*1\*\* closed trade since the last scorecard/);
+  ({ data } = await send(scorecardCmd("post")));
+  assert.match(data.data.content, /nothing to post/);
+  await openClose("NVDA", 100, 90);
+  await cron(newYork(plusDays(upcoming(5), 28), 16, 35));
+  assert.equal(scorecards().length, 0, "trades from more than 4 weeks back drop out");
+
+  ({ data } = await send(scorecardCmd("post")));
+  assert.equal(data.data.content, "Posted the scorecard (1 closed trade) in <#trade-ch>.");
+  const e = scorecards()[0].body.embeds[0];
+  assert.equal(e.description, "**1 closed trade** · 0 won · 1 lost\nWin rate **0%**\nAverage loss **−10.0%**");
+  ({ data } = await send(scorecardCmd("preview")));
+  assert.match(data.data.content, /^No closed trades since the last scorecard/);
+
+  ({ data } = await send(scorecardCmd("settings", { weekly: "off" })));
+  assert.match(data.data.content, /^Friday scorecard: \*\*off\*\*/);
+  ({ data } = await send(scorecardCmd("settings")));
+  assert.match(data.data.content, /^Friday scorecard: \*\*off\*\*.*needs \*\*1\*\* closed trade/);
+});
+
+test("/scorecard: trades closed before the scorecard existed are read once, then from metadata", async () => {
+  const at = new Date().toISOString();
+  env.TRADES.m.set("closed:T7", JSON.stringify({
+    id: "T7", number: 7, book: "trade", kind: "stock", side: "long", ticker: "META", style: "day",
+    entry: 500, exit: 520, pct: 4, openedAt: at, closedAt: at, trims: [], channelId: "trade-ch", messageId: "m7",
+  }));
+  const { data } = await send(scorecardCmd("preview"));
+  assert.equal(data.data.embeds[0].fields[0].value, "• META · Day trade · **+4.0%**");
+  assert.equal(env.TRADES.meta.get("closed:T7").pct, 4);
+  assert.equal(JSON.parse(env.TRADES.m.get("closed:T7")).exit, 520, "the stored trade itself is unchanged");
 });

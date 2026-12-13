@@ -8,7 +8,7 @@
 //  - earnings results before the open and after the close
 // Every alert lives in one KV key ("alerts"), so a run is one read and at most one write.
 
-import { UserError, discord, log, usd, signed, cleanTicker, fmtDate } from "./shared.js";
+import { UserError, discord, log, usd, signed, cleanTicker, fmtDate, etClock } from "./shared.js";
 import { caller, finnhub, etDay } from "./ai.js";
 
 const KEY = "alerts";
@@ -254,13 +254,6 @@ async function load(env) {
 
 async function save(env, state) {
   await env.TRADES.put(KEY, JSON.stringify(state));
-}
-
-function etClock(now) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    timeZone: ET, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(now).map((p) => [p.type, p.value]));
-  return { weekday: parts.weekday, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
 }
 
 function shiftDay(day, days) {
