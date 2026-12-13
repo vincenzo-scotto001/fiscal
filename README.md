@@ -272,6 +272,25 @@ Deep technical and options positioning posts, written in the style of your own #
 
 ---
 
+# Health check: a DM when something stops
+
+Everything here runs on its own, so the bots watch each other and DM you **only when something's wrong**:
+
+- **Every hour, the Fiscal bot on Cloudflare checks GitHub.** It looks for four things:
+  - Each workflow (ticker, earnings and macro, media feeds, analysis) has succeeded recently.
+  - None of them has failed 3 times in a row.
+  - The `GH_DISPATCH_TOKEN` works and doesn't expire within 14 days.
+  - Its own `/alert` checks and Friday scorecard aren't hitting errors.
+- **Every 30 minutes, the analysis workflow checks that the Fiscal bot on Cloudflare is still checking in.** If the bot goes quiet for 3 hours, you get a DM.
+
+You get one DM when a problem starts, a reminder once a day while it lasts, and a "Back to normal" when it's fixed. Each message says how to fix the problem. Problems found between 10 PM and 8 AM ET wait until morning, and one that clears up overnight is never sent.
+
+Type **`/health`** (only you can use it) to run the checks any time. The reply is private.
+
+Setup: nothing new. It uses the `GH_DISPATCH_TOKEN` secret from Fiscal analysis and the `DISCORD_OWNER_ID` variable. The hourly check starts with the next deploy of the trade bot.
+
+---
+
 ## Making changes
 Work on a branch and open a pull request instead of pushing to `main`.
 Before opening it, run `python tests/test_offline.py`, `python tests/test_feeds_offline.py`, `python tests/test_analysis_offline.py`, and `node --test` inside `trade_bot/`. They run every post type and command against sample data.

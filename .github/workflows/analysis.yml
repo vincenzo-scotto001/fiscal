@@ -95,6 +95,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
           ANALYSIS_CHANNEL_ID: ${{ vars.ANALYSIS_CHANNEL_ID }}
+          DISCORD_OWNER_ID: ${{ vars.DISCORD_OWNER_ID }}   # the Worker watch DMs the owner if it goes quiet
           DISCORD_GUILD_ID: ${{ vars.DISCORD_GUILD_ID }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           EVENT: ${{ github.event_name }}

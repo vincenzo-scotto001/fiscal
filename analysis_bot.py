@@ -78,6 +78,7 @@ CHAIN_FALLBACKS = {"SPX": ["SPX", "SPY"], "NDX": ["NDX", "QQQ"], "RUT": ["RUT", 
 CHAIN_ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}, "RUT": {"RUT", "RUTW"}, "VIX": {"VIX", "VIXW"}}
 
 KV_TITLE = "fiscal-trade-bot-positions"   # the Worker's KV namespace (holds the collar and limits)
+WORKER_STALE_HOURS = 3                    # the Worker's hourly health check writes a heartbeat; older = down
 DAY_TTL = 2 * 24 * 3600
 
 # Colors (validated for colorblind separation on the dark surface; see README > Fiscal analysis)
@@ -1772,6 +1773,48 @@ def save_posted(posted: dict) -> None:
     state_changed()
 
 
+def watch_worker(now: dt.datetime) -> None:
+    """The Worker's hourly health check watches the GitHub workflows and writes a heartbeat to KV
+    (`health`.beat). If the Worker itself stops, it can't report that, so this run (every 30 minutes
+    via the ticker) DMs the owner: once a day while it lasts, and once when it's back. Like the
+    Worker, it holds DMs between 10 PM and 8 AM ET."""
+    owner = os.environ.get("DISCORD_OWNER_ID", "").strip()
+    kv = KV()
+    if not (kv.ok and owner and os.environ.get("DISCORD_BOT_TOKEN", "").strip()):
+        return
+    if not (8 <= now.hour < 22):
+        return
+    try:
+        beat = (json.loads(kv.get("health") or "null") or {}).get("beat")
+        watch = json.loads(kv.get("health:watch") or "null") or {}
+    except Exception as exc:  # noqa: BLE001 - Cloudflare unreachable: try again next run
+        log(f"Worker watch skipped: {exc}")
+        return
+    if not beat:
+        return  # the Worker's health check hasn't run yet
+    last = dt.datetime.fromisoformat(beat.replace("Z", "+00:00"))
+    hours = (now - last).total_seconds() / 3600
+    today = now.date().isoformat()
+    if hours > WORKER_STALE_HOURS:
+        if watch.get("reported") == today:
+            return
+        when = last.astimezone(ET).strftime("%b %-d, %-I:%M %p ET")
+        dm_owner(owner, "**Fiscal health check**\n"
+                 f"⚠️ The Fiscal bot on Cloudflare hasn't checked in since {when} ({hours:.0f} hours ago). "
+                 "/alert checks, the Friday scorecard and the hourly health check may be down, though the "
+                 "feeds still post. Check Cloudflare → Workers & Pages → fiscal-trade-bot → Logs, or re-run "
+                 "Actions → Deploy trade bot.")
+        kv.put("health:watch", json.dumps({"reported": today}), ttl=None)
+    elif watch:
+        dm_owner(owner, "**Fiscal health check**\n✅ Back to normal: the Fiscal bot on Cloudflare is checking in again.")
+        kv.delete("health:watch")
+
+
+def dm_owner(owner: str, text: str) -> None:
+    channel = discord("POST", "/users/@me/channels", {"recipient_id": owner})["id"]
+    discord("POST", f"/channels/{channel}/messages", {"content": text[:2000], "allowed_mentions": {"parse": []}})
+
+
 def main() -> int:
     global DRY_RUN
     parser = argparse.ArgumentParser(description="Fiscal analysis posts")
@@ -1794,6 +1837,10 @@ def main() -> int:
         ok = task_weekly(now, posted)
         save_posted(posted)
         return 0 if ok else 1
+    try:
+        watch_worker(now)
+    except Exception as exc:  # noqa: BLE001 - never let the watcher stop the posts
+        log(f"Worker watch failed: {exc}")
     due = auto_due(now)
     if not due:
         log(f"Nothing due at {now:%a %H:%M} ET")

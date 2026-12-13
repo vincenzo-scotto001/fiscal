@@ -7,6 +7,7 @@
 // In --check mode it writes ready=true/false to $GITHUB_OUTPUT, so merging before setup is
 // finished doesn't fail the workflow.
 import { appendFileSync, writeFileSync } from "node:fs";
+import { HEALTH_CRON } from "../src/health.js";
 
 const VARS = [
   "DISCORD_APP_ID", "DISCORD_PUBLIC_KEY", "DISCORD_GUILD_ID", "OWNER_ID",
@@ -88,8 +89,9 @@ INVEST_ROLE_ID = ${q(env.INVEST_ROLE_ID)}
 ${OPTIONAL_VARS.filter((k) => !blank(k)).map((k) => `${k} = ${q(env[k])}\n`).join("")}
 # /alert checks and the Friday scorecard: every 5 minutes, 13:00-21:55 UTC (covers 9:00 AM-4:55 PM ET
 # in winter and summer). alerts.js and scorecard.js work out market hours and weekdays themselves.
+# The health check: hourly, all day (health.js; it holds its DMs overnight).
 [triggers]
-crons = ["*/5 13-21 * * *"]
+crons = ["*/5 13-21 * * *", "${HEALTH_CRON}"]
 
 # Keep logs so problems can be traced: Workers & Pages > fiscal-trade-bot > Logs.
 [observability]

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import worker, { parseExpiry, fmtDate, usd, resultPct, cleanTicker } from "../src/worker.js";
 import { mentionedTickers, etDay, outputText } from "../src/ai.js";
 import { COMMANDS } from "../src/commands.js";
+import { HEALTH_CRON } from "../src/health.js";
 
 const OWNER = "111";
 // "Nov 27": how cards and lists tell trades apart now that there are no trade numbers
@@ -35,8 +36,12 @@ function memoryKV() {
 }
 
 let env, calls, livePrice, msgCounter, lastResult, finnhubDelay, hangDiscord, askReply, bullBearReply, openaiStatus,
-  githubStatus, marketOpen, dmBlocked, calendarRows;
+  githubStatus, marketOpen, dmBlocked, calendarRows, ghSpec, ghNow, ghExpires, ghDown;
 beforeEach(() => {
+  ghSpec = {};        // per workflow file: { okMinsAgo, fails } (default: last success 20 minutes ago)
+  ghNow = null;       // the time the fake GitHub's runs are relative to (default: now)
+  ghExpires = null;   // the token's expiry header
+  ghDown = false;
   env = {
     DISCORD_PUBLIC_KEY: publicKeyHex, DISCORD_APP_ID: "app1", DISCORD_BOT_TOKEN: "bot-token",
     FINNHUB_API_KEY: "fh", OWNER_ID: OWNER, TRADE_CHANNEL_ID: "trade-ch", INVEST_CHANNEL_ID: "invest-ch",
@@ -111,6 +116,23 @@ beforeEach(() => {
     }
     if (hangDiscord && call.url.includes("/channels/")) {
       return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    }
+    if (call.url.startsWith("https://api.github.com/") && call.url.includes("/runs?")) {
+      if (ghDown) return new Response("unavailable", { status: 502 });
+      if (githubStatus === 401) return Response.json({ message: "Bad credentials" }, { status: 401 });
+      const file = call.url.match(/workflows\/([^/]+)\/runs/)[1];
+      const spec = { okMinsAgo: 20, fails: 0, ...ghSpec[file] };
+      const base = ghNow ?? Date.now();
+      const at = (minsAgo) => new Date(base - minsAgo * 60e3).toISOString();
+      const runs = [{ status: "waiting", conclusion: null, updated_at: at(0), html_url: "https://github.com/owner/fiscal/actions/runs/1000" }];
+      for (let i = 0; i < spec.fails; i++) {
+        runs.push({ status: "completed", conclusion: "failure", updated_at: at(5 + i * 30), html_url: `https://github.com/owner/fiscal/actions/runs/${900 - i}` });
+      }
+      runs.push({ status: "completed", conclusion: "cancelled", updated_at: at(1), html_url: "https://github.com/owner/fiscal/actions/runs/1" });
+      if (spec.okMinsAgo !== null) {
+        runs.push({ status: "completed", conclusion: "success", updated_at: at(spec.okMinsAgo), html_url: "https://github.com/owner/fiscal/actions/runs/800" });
+      }
+      return Response.json({ workflow_runs: runs }, { headers: ghExpires ? { "github-authentication-token-expiration": ghExpires } : {} });
     }
     if (call.url.startsWith("https://api.github.com/")) {
       call.headers = init.headers;
@@ -936,4 +958,124 @@ test("/scorecard: trades closed before the scorecard existed are read once, then
   assert.equal(data.data.embeds[0].fields[0].value, "• META · Day trade · **+4.0%**");
   assert.equal(env.TRADES.meta.get("closed:T7").pct, 4);
   assert.equal(JSON.parse(env.TRADES.m.get("closed:T7")).exit, 520, "the stored trade itself is unchanged");
+});
+
+// ------------------------------------------------------------------ health check
+
+async function healthCron(when) {
+  ghNow = when.getTime();
+  const pending = [];
+  await worker.scheduled({ cron: HEALTH_CRON, scheduledTime: when.getTime() }, env, { waitUntil: (p) => pending.push(p) });
+  await Promise.all(pending);
+}
+const ownerDms = () => calls.filter((c) => c.url === "https://discord.com/api/v10/channels/dm-111/messages");
+const health = () => JSON.parse(env.TRADES.m.get("health") || "{}");
+const githubDate = (ms) => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+
+test("/health: the owner sees every check privately; members can't run it", async () => {
+  ghExpires = githubDate(Date.now() + 200 * 86400e3);
+  const { data } = await send(command("health"));
+  assert.equal(data.type, 4);
+  assert.equal(data.data.flags, 64);
+  const text = data.data.content;
+  assert.match(text, /^\*\*Fiscal health check\*\* · /);
+  for (const name of ["Fiscal ticker", "Earnings and macro posts", "Media feeds", "#analysis posts"]) {
+    assert.match(text, new RegExp(`✅ ${name}: last ran 20 min ago`));
+  }
+  assert.match(text, /✅ GitHub token: expires \w{3} \d+, \d{4}/);
+  assert.match(text, /✅ \/alert checks and Friday scorecard: no errors in the last 2 hours/);
+  assert.match(text, /An hourly check DMs you only when something's wrong \(it hasn't run yet\)/);
+  const member = await send(command("health", {}, "999"));
+  assert.match(member.data.data.content, /Only the server owner/);
+});
+
+test("health cron: silent when all is well, and it writes the heartbeat the analysis workflow watches", async () => {
+  const when = newYork(upcoming(2), 10, 7);
+  await healthCron(when);
+  assert.equal(ownerDms().length, 0);
+  assert.equal(health().beat, when.toISOString());
+  const alertsRun = calls.length;
+  await cron(newYork(upcoming(2), 10, 10)); // the 5-minute trigger doesn't run the health check
+  assert.ok(!calls.slice(alertsRun).some((c) => c.url.includes("/runs?")));
+});
+
+test("health cron: a stopped ticker is one DM, no repeat, a daily reminder, then 'back to normal'", async () => {
+  const day1 = upcoming(2);
+  ghSpec["ticker.yml"] = { okMinsAgo: 180 };
+  for (const f of ["fiscal.yml", "feeds.yml", "analysis.yml"]) ghSpec[f] = { okMinsAgo: 200 }; // stale because of the ticker
+  await healthCron(newYork(day1, 9, 7));
+  assert.equal(ownerDms().length, 1);
+  const dm = ownerDms()[0].body;
+  assert.match(dm.content, /^\*\*Fiscal health check\*\*\n⚠️ Fiscal ticker: no successful run since .+ \(3 hours ago\)\. Posts will be late or missing until it's restarted: Actions → Fiscal ticker → Run workflow/);
+  assert.equal(dm.content.split("\n").length, 2, "the other workflows aren't reported separately");
+  assert.deepEqual(dm.allowed_mentions, { parse: [] });
+  const opened = calls.filter((c) => c.url.endsWith("/users/@me/channels"));
+  assert.deepEqual(opened.at(-1).body, { recipient_id: OWNER });
+
+  await healthCron(newYork(day1, 10, 7));
+  await healthCron(newYork(day1, 16, 7));
+  assert.equal(ownerDms().length, 1, "no repeat the same day");
+  await healthCron(newYork(plusDays(day1, 1), 9, 7));
+  assert.equal(ownerDms().length, 2);
+  assert.match(ownerDms()[1].body.content, /⚠️ Still: Fiscal ticker/);
+
+  ghSpec = {};
+  await healthCron(newYork(plusDays(day1, 1), 10, 7));
+  assert.equal(ownerDms()[2].body.content, "**Fiscal health check**\n✅ Back to normal: Fiscal ticker");
+  await healthCron(newYork(plusDays(day1, 1), 11, 7));
+  assert.equal(ownerDms().length, 3);
+  assert.equal(calls.filter((c) => c.url.endsWith("/users/@me/channels")).length, 1, "the DM channel is remembered");
+});
+
+test("health cron: three failed runs in a row are reported with a link; two are not", async () => {
+  ghSpec["feeds.yml"] = { fails: 2 };
+  await healthCron(newYork(upcoming(2), 11, 7));
+  assert.equal(ownerDms().length, 0);
+  ghSpec["feeds.yml"] = { fails: 3 };
+  await healthCron(newYork(upcoming(2), 12, 7));
+  assert.match(ownerDms()[0].body.content, /⚠️ Media feeds: the last 3 runs failed\. Latest: <https:\/\/github\.com\/owner\/fiscal\/actions\/runs\/900>/);
+});
+
+test("health cron: a token about to expire, or rejected, is reported with how to fix it", async () => {
+  const when = newYork(upcoming(2), 9, 7);
+  ghExpires = githubDate(when.getTime() + 5 * 86400e3 + 3600e3);
+  await healthCron(when);
+  assert.match(ownerDms()[0].body.content, /The GitHub token \(GH_DISPATCH_TOKEN\) expires \w{3} \d+, \d{4} \(in 5 days\)\. \/analysis and this health check stop working then\. Make a new fine-grained token/);
+  githubStatus = 401;
+  await healthCron(newYork(upcoming(2), 10, 7));
+  const second = ownerDms()[1].body.content;
+  assert.match(second, /⚠️ GitHub rejected the bot's token \(HTTP 401\)/);
+  assert.ok(!second.includes("Back to normal: GitHub token"), "an expiring token isn't 'fixed' just because GitHub can't be read");
+});
+
+test("health cron: problems found overnight wait until 8 AM; GitHub outages aren't false alarms", async () => {
+  const night = upcoming(3);
+  ghSpec["analysis.yml"] = { fails: 4 };
+  await healthCron(newYork(night, 2, 7));
+  await healthCron(newYork(night, 7, 7));
+  assert.equal(ownerDms().length, 0, "nothing overnight");
+  assert.ok(health().beat, "the heartbeat is still written overnight");
+  await healthCron(newYork(night, 8, 7));
+  assert.match(ownerDms()[0].body.content, /#analysis posts: the last 4 runs failed/);
+
+  ghDown = true;
+  await healthCron(newYork(night, 9, 7));
+  assert.equal(ownerDms().length, 1, "GitHub being unreachable isn't 'back to normal' or a new problem");
+  const { data } = await send(command("health"));
+  assert.match(data.data.content, /➖ Fiscal ticker: couldn't check \(GitHub HTTP 502\)/);
+});
+
+test("health cron: errors from the alert checks are recorded and reported", async () => {
+  const tue = upcoming(2);
+  await send(alertCmd("price", { ticker: "NVDA", when: "above", price: 200 }));
+  livePrice = 201.5; // crosses, so the run saves the alerts, and that save fails
+  const kv = env.TRADES;
+  env.TRADES = { ...kv, put: async (k, v, o) => { if (k === "alerts") throw new Error("KV write failed"); return kv.put(k, v, o); } };
+  await cron(newYork(tue, 10, 5));
+  env.TRADES = kv;
+  assert.match(JSON.parse(kv.m.get("health:errors")).alerts.error, /KV write failed/);
+  await healthCron(newYork(tue, 11, 7));
+  assert.match(ownerDms()[0].body.content, /⚠️ \/alert checks hit an error at .+ ET: KV write failed\. Details: Cloudflare → Workers & Pages → fiscal-trade-bot → Logs\./);
+  await healthCron(newYork(tue, 13, 7));
+  assert.equal(ownerDms()[1].body.content, "**Fiscal health check**\n✅ Back to normal: /alert checks");
 });
