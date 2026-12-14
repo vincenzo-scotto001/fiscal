@@ -466,6 +466,51 @@ def test_dry_run_saves_charts():
             ab.DRY_RUN, ab.openai_json = False, saved
     print("ok dry run")
 
+def test_watch_worker():
+    """The analysis workflow DMs the owner if the Worker's heartbeat stops, once a day, then 'back'."""
+    kv = FakeKV()
+    sent = []
+    saved = (ab.discord, ab.KV)
+    ab.discord = lambda method, path, payload, files=None: sent.append((method, path, payload)) or {"id": "dm-1"}
+    ab.KV = lambda: kv
+    env_saved = {k: os.environ.get(k) for k in ("DISCORD_OWNER_ID", "DISCORD_BOT_TOKEN")}
+    os.environ.update({"DISCORD_OWNER_ID": "111", "DISCORD_BOT_TOKEN": "bot"})
+    at = lambda s: dt.datetime.fromisoformat(s).replace(tzinfo=ab.ET)
+    beat = lambda s: json.dumps({"beat": at(s).astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")})
+    try:
+        ab.watch_worker(at("2026-12-14T10:00"))
+        assert sent == [], "no heartbeat yet means the Worker's check isn't deployed: say nothing"
+        kv.data["health"] = beat("2026-12-14T09:07")
+        ab.watch_worker(at("2026-12-14T10:00"))
+        assert sent == [], "fresh heartbeat"
+        ab.watch_worker(at("2026-12-14T13:00"))
+        assert [p for _, p, _ in sent] == ["/users/@me/channels", "/channels/dm-1/messages"]
+        assert sent[0][2] == {"recipient_id": "111"}
+        text = sent[1][2]["content"]
+        assert "hasn't checked in since Dec 14, 9:07 AM ET (4 hours ago)" in text, text
+        assert sent[1][2]["allowed_mentions"] == {"parse": []}
+        sent.clear()
+        ab.watch_worker(at("2026-12-14T15:30"))
+        ab.watch_worker(at("2026-12-15T06:00"))
+        assert sent == [], "once a day, and never overnight"
+        ab.watch_worker(at("2026-12-15T08:30"))
+        assert len(sent) == 2, "a reminder the next day"
+        sent.clear()
+        kv.data["health"] = beat("2026-12-15T09:07")
+        ab.watch_worker(at("2026-12-15T09:30"))
+        assert "Back to normal" in sent[1][2]["content"] and "health:watch" not in kv.data
+        sent.clear()
+        ab.watch_worker(at("2026-12-15T10:00"))
+        assert sent == []
+    finally:
+        ab.discord, ab.KV = saved
+        for k, v in env_saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("ok worker watch")
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

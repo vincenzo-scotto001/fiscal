@@ -1,6 +1,6 @@
 // Slash command definitions. scripts/register-commands.mjs sends these to Discord on deploy.
 // Option types: 1 = subcommand, 3 = text, 4 = whole number, 5 = true/false, 10 = number.
-// The trade commands and /scorecard have default_member_permissions "0",
+// The trade commands, /scorecard and /health have default_member_permissions "0",
 // which hides them from everyone except server admins (the worker also checks it's the owner).
 // The Fiscal AI commands, /analysis and /alert at the end are for every member; /collar is the owner's.
 
@@ -75,6 +75,11 @@ export const COMMANDS = [
   {
     name: "positions",
     description: "Show your open positions (only you can see the reply)",
+    default_member_permissions: "0",
+  },
+  {
+    name: "health",
+    description: "Check that every Fiscal bot is running (only you can see the reply)",
     default_member_permissions: "0",
   },
   {

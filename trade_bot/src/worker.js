@@ -8,6 +8,7 @@
 //  - Alerts (everyone): /alert price and /alert earnings, in alerts.js, checked by a cron trigger.
 //  - Scorecard (owner only): /scorecard, in scorecard.js. The Friday post stays off until the owner
 //    turns it on, and skips weeks with too few closed trades.
+//  - Health check (owner only): hourly on its own cron trigger, plus /health, in health.js.
 //
 // Trade card rule: show what was bought or sold, the price in, the price out and the result in %.
 // Never show position size, share count or contract count.
@@ -20,6 +21,7 @@ import { AI_COMMANDS, handleAiCommand } from "./ai.js";
 import { requestAnalysis, setCollar } from "./analysis.js";
 import { handleAlert, alertChoices, runAlerts } from "./alerts.js";
 import { handleScorecard, runScorecard, closedRecord } from "./scorecard.js";
+import { HEALTH_CRON, runHealth, healthCommand, recordError } from "./health.js";
 
 export { usd, cleanTicker, fmtDate, contractName };
 
@@ -90,14 +92,21 @@ export default {
     return json({ type: 5, data: { flags: EPHEMERAL } });
   },
 
-  // Cloudflare's cron trigger (every 5 minutes; see scripts/prepare-deploy.mjs) checks the alerts
-  // and, on Fridays after the close, the scorecard (off until the owner turns it on).
+  // Cloudflare's cron triggers (see scripts/prepare-deploy.mjs): every 5 minutes for the alerts and,
+  // on Fridays after the close, the scorecard (off until the owner turns it on); hourly for the
+  // health check, which gets its own run so it never eats into the alerts' request budget.
   async scheduled(event, env, ctx) {
     const now = new Date(event.scheduledTime || Date.now());
-    ctx.waitUntil(runAlerts(env, now)
-      .catch((err) => log("alerts run failed", { error: String(err.message || err) })));
-    ctx.waitUntil(runScorecard(env, now)
-      .catch((err) => log("scorecard run failed", { error: String(err.message || err) })));
+    const failed = (job) => async (err) => {
+      log(`${job} run failed`, { error: String(err.message || err) });
+      await recordError(env, job, err, now);
+    };
+    if (event.cron === HEALTH_CRON) {
+      ctx.waitUntil(runHealth(env, now).catch((err) => log("health run failed", { error: String(err.message || err) })));
+      return;
+    }
+    ctx.waitUntil(runAlerts(env, now).catch(failed("alerts")));
+    ctx.waitUntil(runScorecard(env, now).catch(failed("scorecard")));
   },
 };
 
@@ -134,6 +143,8 @@ export async function handleCommand(interaction, env) {
       return setCollar(env, o, parseExpiry);
     case "scorecard":
       return handleScorecard(interaction, env);
+    case "health":
+      return healthCommand(env);
     default:
       throw new UserError("Unknown command.");
   }
