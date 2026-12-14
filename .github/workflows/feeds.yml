@@ -59,6 +59,9 @@ jobs:
           DISCORD_WEBHOOK_EDUCATION: ${{ secrets.DISCORD_WEBHOOK_EDUCATION }}
           DISCORD_WEBHOOK_AI: ${{ secrets.DISCORD_WEBHOOK_AI }}
           DISCORD_WEBHOOK_CRYPTO: ${{ secrets.DISCORD_WEBHOOK_CRYPTO }}
+          DISCORD_WEBHOOK_TECH_VIDEOS: ${{ secrets.DISCORD_WEBHOOK_TECH_VIDEOS }}
+          DISCORD_WEBHOOK_TECH_EDUCATION: ${{ secrets.DISCORD_WEBHOOK_TECH_EDUCATION }}
+          DISCORD_WEBHOOK_TECH_CHAT: ${{ secrets.DISCORD_WEBHOOK_TECH_CHAT }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
           EVENT: ${{ github.event_name }}
           TASK: ${{ inputs.task }}

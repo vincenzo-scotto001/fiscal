@@ -76,7 +76,7 @@ From then on it runs by itself. If a run fails, GitHub emails you.
 
 ---
 
-# Media feeds: videos, education, AI and crypto
+# Media feeds: videos, education, AI, crypto and tech
 
 A second workflow (**Fiscal media feeds**, `feeds_bot.py`) posts from free sources listed in `sources.yml`:
 
@@ -86,14 +86,17 @@ A second workflow (**Fiscal media feeds**, `feeds_bot.py`) posts from free sourc
 | #education | New videos, articles and research, from beginner explainers to advanced valuation |
 | #ai | New AI podcast episodes and videos, plus a daily **AI Headlines** digest |
 | #crypto | New crypto videos, a daily **Crypto Headlines** digest, and a daily **Crypto Board** with a chart of the biggest coins |
+| Technology #videos | New episodes from Acquired, Marques Brownlee (MKBHD) and Hard Fork |
+| Technology #education | New Fireship videos, Clouded Judgement's weekly software valuations, and Benedict Evans' essays |
+| Technology #chat | A daily **Tech Headlines** digest (Techmeme, The Verge, TechCrunch). The rest of the channel is for members |
 
 It checks every 15 minutes (GitHub skips many of these) and stays quiet from 11 PM to 6 AM New York time. Each run posts at most 4 new items per channel; anything left over goes out on the next run.
 The digests and the crypto board go out on the first run after 8 AM. YouTube links play right inside Discord, and Shorts are skipped.
 
 ### Setup
-1. Make #videos, #education, #ai and #crypto read-only with threads, the same way as step 1 above.
-2. Create a webhook in each of the four channels (⚙️ Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL).
-3. Add them as repository secrets, with the names exactly as written: `DISCORD_WEBHOOK_VIDEOS`, `DISCORD_WEBHOOK_EDUCATION`, `DISCORD_WEBHOOK_AI`, `DISCORD_WEBHOOK_CRYPTO`.
+1. Make #videos, #education, #ai and #crypto (and Technology's #videos and #education) read-only with threads, the same way as step 1 above. Technology #chat stays open for members.
+2. Create a webhook in each channel (⚙️ Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL).
+3. Add them as repository secrets, with the names exactly as written: `DISCORD_WEBHOOK_VIDEOS`, `DISCORD_WEBHOOK_EDUCATION`, `DISCORD_WEBHOOK_AI`, `DISCORD_WEBHOOK_CRYPTO`, and for the Technology category `DISCORD_WEBHOOK_TECH_VIDEOS`, `DISCORD_WEBHOOK_TECH_EDUCATION` and `DISCORD_WEBHOOK_TECH_CHAT`.
    A channel without a secret is simply skipped, so you can add them one at a time.
 4. Optional: the crypto board uses CoinGecko's free keyless API. If it ever gets rate-limited, get a free Demo key at coingecko.com/en/api and add it as `COINGECKO_API_KEY`.
 5. Go to **Actions → Fiscal media feeds → Run workflow** and run `check-feeds`. It tests every source and posts nothing. Then run `test-post`.
