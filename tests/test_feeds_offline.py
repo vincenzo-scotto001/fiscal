@@ -182,7 +182,9 @@ print("same source in two channels: posts in both; old memory still respected")
 
 # --- digests
 _, out, ps = capture(feeds.run_digests, SOURCES, state, warnings)
-assert len(ps) == 2, out  # ai + crypto
+assert len(ps) == 3, out  # ai + crypto + tech (Technology #chat)
+assert ps[2]["username"] == "Fiscal Tech" and ps[2]["embeds"][0]["title"].startswith("💻 Tech Headlines · "), ps[2]
+assert "would post to DISCORD_WEBHOOK_TECH_CHAT" in out
 for p in ps:
     validate(p)
     e = p["embeds"][0]

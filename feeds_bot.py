@@ -16,7 +16,8 @@ Options
   --dry-run     print messages instead of posting (and don't remember anything as posted)
 
 Environment variables (GitHub secrets)
-  DISCORD_WEBHOOK_VIDEOS, DISCORD_WEBHOOK_EDUCATION, DISCORD_WEBHOOK_AI, DISCORD_WEBHOOK_CRYPTO
+  DISCORD_WEBHOOK_VIDEOS, DISCORD_WEBHOOK_EDUCATION, DISCORD_WEBHOOK_AI, DISCORD_WEBHOOK_CRYPTO,
+  and for the Technology category DISCORD_WEBHOOK_TECH_VIDEOS, DISCORD_WEBHOOK_TECH_EDUCATION, DISCORD_WEBHOOK_TECH_CHAT
   COINGECKO_API_KEY (optional; the free keyless CoinGecko API is used without it)
 """
 from __future__ import annotations

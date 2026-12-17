@@ -115,3 +115,48 @@ crypto:
     - name: Decrypt
       rss: https://decrypt.co/feed
       digest: true
+
+# ---------------------------------------------------------------- Technology category
+
+tech_videos:
+  label: Tech Videos
+  username: Fiscal Tech Videos
+  icon: "💻"
+  webhook: DISCORD_WEBHOOK_TECH_VIDEOS
+  sources:
+    - name: Acquired                          # deep-dive histories of companies like Nvidia, TSMC, Costco
+      youtube: UCyFqFYfTW2VoIQKylJ04Rtw       # @AcquiredFM
+    - name: Marques Brownlee                  # product and gadget reviews
+      youtube: UCBJycsmduvYEL83R_U4JriQ       # @mkbhd
+    - name: Hard Fork (NYT)                   # weekly tech news podcast
+      youtube: UCZcR2SVWaGWNlMqPxvQS3vw       # @hardfork
+
+tech_education:
+  label: Tech Education
+  username: Fiscal Tech Education
+  icon: "🎓"
+  webhook: DISCORD_WEBHOOK_TECH_EDUCATION
+  sources:
+    - name: Fireship                          # fast explainers of new tech and developer tools
+      youtube: UCsBjURrPoezykLs9EqgamOA       # @Fireship
+    - name: Clouded Judgement (Jamin Ball)    # weekly software-stock valuation multiples, Fridays
+      rss: https://cloudedjudgement.substack.com/feed
+    - name: Benedict Evans                    # tech strategy essays, a few a year
+      rss: https://www.ben-evans.com/benedictevans?format=rss
+
+tech_chat:
+  label: Tech
+  username: Fiscal Tech
+  icon: "💻"
+  webhook: DISCORD_WEBHOOK_TECH_CHAT
+  sources:
+    # Daily headline digest only; the rest of #chat is for members
+    - name: Techmeme
+      rss: https://www.techmeme.com/feed.xml
+      digest: true
+    - name: The Verge
+      rss: https://www.theverge.com/rss/index.xml
+      digest: true
+    - name: TechCrunch
+      rss: https://techcrunch.com/feed/
+      digest: true
